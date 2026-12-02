@@ -2,13 +2,13 @@
 id: T-0043
 title: "Turn off Netlify's deploy previews, with the ignore script skipping every preview as a safety net"
 description: "D-0045: Sander sets Deploy Previews to 'Don't deploy pull requests' in Netlify, and scripts/netlify-ignore.mjs skips every deploy-preview build whatever changed, while production keeps D-0044's docs-only skip; proven by the script's test, a dry run, the delivery pull request's checks, and the next pull request showing no Netlify preview."
-status: Open
+status: Doing
 size: small
 depends_on: []
 decisions: [D-0045, G-0018, G-0019, G-0011, G-0012, G-0029, G-0031]
 raised_on: 2026-12-02
 done_on: ""
-result: []
+result: ["https://github.com/SanderGeraedts/diy-projects/pull/77"]
 ---
 
 # Goal
@@ -144,3 +144,4 @@ Nothing visible.
 # Log
 
 - 2026-12-02 architect: raised on Sander's decision (Engineer) to turn Netlify's deploy previews off for diy-projects only (the reading list keeps them); recorded D-0045 (replaces D-0044, overrules G-0018's preview part entirely, keeps production's docs-only skip); checked that the ruleset requires only `checks / checks` and auto-merge reads no Netlify status; updated `docs/deploy/netlify.md` (step 2 and how a change is checked without a preview); noted the harness-generated texts that assume a preview address. Size small (tooling, nothing visible), to the developer for (b). Remaining: Sander, in Netlify → project `diy-projects-sanderg` → *Site configuration* → *Build & deploy* → *Continuous deployment* → *Deploy Previews* → *Configure* → select "Don't deploy pull requests" → *Save*; then confirm that the next pull request changing code shows no Netlify line in `gh pr checks` and still merges itself.
+- 2026-12-02 developer: (b) built in PR #77. `scripts/netlify-ignore.mjs` returns `skip (D-0045: deploy previews are off)` for `CONTEXT=deploy-preview` right after its three log lines, before any git command; the preview merge-base/fetch/unshallow code is gone (nothing else used it); production and other contexts unchanged. `netlify.toml`'s comment names D-0045. Test: deploy-preview cases rewritten per *Done when* 1 (docs, src, both, the four config files, empty range, COMMIT_REF unset, not a git repository, git not on PATH), plus a wrong-case `Deploy-Preview` build case and COMMIT_REF-unset build cases for production and branch-deploy; production and branch-deploy assertions unchanged. With the old script the 11 new skip tests fail. Check: `pnpm exec vitest run scripts/netlify-ignore` → `Test Files  1 passed (1)`, `Tests  23 passed (23)`. Dry run on code commit 69d596b: deploy-preview → `netlify-ignore: skip (D-0045: deploy previews are off)`, `0`; production with CACHED=HEAD~1 → `range 4b45731…..69d596b…`, `3 changed path(s)` (netlify.toml, scripts/netlify-ignore.mjs, scripts/netlify-ignore.test.mjs), `netlify-ignore: build (a changed path is not docs-only)`, `1`. `grep -rn "D-0044" netlify.toml scripts/` → nothing (exit 1). `pnpm run typecheck` clean. Done when 5: the setting is still on; `gh pr checks 77` shows `netlify/diy-projects-sanderg/deploy-preview  pass  Deploy Preview canceled.` (the ignore script cancelled it). Remaining: Sander sets Deploy Previews to "Don't deploy pull requests" (click path above) and confirms the next code PR shows no Netlify line in `gh pr checks` and still merges itself.
