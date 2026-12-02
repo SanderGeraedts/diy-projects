@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-// D-0044 (T-0042): Netlify's `[build] ignore` command. Exit 0 skips the build, any other exit
-// builds. It skips only when every path changed in the range D-0044 defines is docs-only, and
-// builds on anything else or on any doubt. Node built-ins and git only: it runs before
-// `pnpm install`. It reads no Netlify variable beyond CONTEXT, COMMIT_REF and CACHED_COMMIT_REF.
+// D-0045 (T-0043, after T-0042): Netlify's `[build] ignore` command. Exit 0 skips the build,
+// any other exit builds. Every deploy-preview skips, whatever changed, before any git command:
+// previews are off for this project, and this is the safety net should the setting come back.
+// Production skips only when every path changed since the cached commit is docs-only, and
+// builds on anything else or on any doubt; every other context builds. Node built-ins and git
+// only: it runs before `pnpm install`. It reads no Netlify variable beyond CONTEXT, COMMIT_REF
+// and CACHED_COMMIT_REF.
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import process from 'node:process'
@@ -38,24 +41,6 @@ function commitOf(ref, cwd) {
   return r.ok ? r.out.trim() : null
 }
 
-function fetchMain(cwd, extra = []) {
-  return tryGit(['fetch', '--quiet', ...extra, 'origin', '+refs/heads/main:refs/remotes/origin/main'], cwd).ok
-}
-
-function previewBase(commit, cwd, log) {
-  if (!commitOf('origin/main', cwd)) {
-    log('origin/main is missing: fetching it')
-    if (!fetchMain(cwd) || !commitOf('origin/main', cwd)) return null
-  }
-  let base = tryGit(['merge-base', 'origin/main', commit], cwd)
-  if (!base.ok && tryGit(['rev-parse', '--is-shallow-repository'], cwd).out.trim() === 'true') {
-    log('no merge base in a shallow clone: fetching the full history')
-    fetchMain(cwd, ['--unshallow'])
-    base = tryGit(['merge-base', 'origin/main', commit], cwd)
-  }
-  return base.ok ? base.out.trim() : null
-}
-
 /**
  * Decides for the repository in `cwd`. Returns { exit, reason }; `log` receives the lines
  * the deploy log shows.
@@ -72,15 +57,15 @@ export function decide(env, cwd = process.cwd(), log = console.log) {
     return { exit, reason }
   }
 
+  // D-0045: no deploy previews. Before any git command, so nothing about the checkout matters.
+  if (context === 'deploy-preview') return verdict(SKIP, 'D-0045: deploy previews are off')
+
   if (!commitRef) return verdict(BUILD, 'COMMIT_REF is unset')
   const commit = commitOf(commitRef, cwd)
   if (!commit) return verdict(BUILD, 'COMMIT_REF is not a known commit')
 
   let from
-  if (context === 'deploy-preview') {
-    from = previewBase(commit, cwd, log)
-    if (!from) return verdict(BUILD, 'no merge base with origin/main')
-  } else if (context === 'production') {
+  if (context === 'production') {
     if (!cachedRef) return verdict(BUILD, 'CACHED_COMMIT_REF is unset')
     const cached = commitOf(cachedRef, cwd)
     if (!cached) return verdict(BUILD, 'CACHED_COMMIT_REF is not a known commit')
