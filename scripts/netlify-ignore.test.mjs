@@ -2,7 +2,7 @@
 // T-0042, T-0043 (D-0045): runs scripts/netlify-ignore.mjs in throwaway git repositories, the
 // way Netlify runs it, and checks its exit code (0 skips the build, 1 builds).
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -171,6 +171,56 @@ describe('netlify-ignore, production', () => {
     const other = commit(cwd, ['docs/c.md'])
     const result = run(cwd, { CONTEXT: 'production', COMMIT_REF: head, CACHED_COMMIT_REF: other })
     expect(result.exit, result.log).toBe(1)
+  })
+
+  it('skips when only root Markdown and docs files changed', () => {
+    const { cwd, main, head } = production(['README.md', 'AGENTS.md', 'CLAUDE.md', 'docs/lessons.md', 'docs/deploy/netlify.md'])
+    const result = run(cwd, { CONTEXT: 'production', COMMIT_REF: head, CACHED_COMMIT_REF: main })
+    expect(result.exit, result.log).toBe(0)
+    expect(result.log).toMatch(/skip \(docs-only change\)/)
+  })
+
+  for (const path of [
+    'deploy/nas/README.md',
+    '.claude/agents/x.md',
+    'src/notes.md',
+    'public/x.md',
+    'e2e/x.md',
+    'backend/x.md',
+    'netlify.toml',
+    'scripts/netlify-ignore.mjs',
+    'vite.config.ts',
+    'package.json',
+    'pnpm-lock.yaml',
+    'LICENSE',
+  ]) {
+    it(`builds when ${path} changed`, () => {
+      const { cwd, main, head } = production([path])
+      const result = run(cwd, { CONTEXT: 'production', COMMIT_REF: head, CACHED_COMMIT_REF: main })
+      expect(result.exit, result.log).toBe(1)
+      expect(result.log).toMatch(/build \(a changed path is not docs-only\)/)
+    })
+  }
+
+  it('builds when a docs file changed and a src/ file was deleted', () => {
+    const { cwd, main } = repo()
+    git(cwd, 'checkout', '--quiet', 'main')
+    unlinkSync(join(cwd, 'src/main.ts'))
+    const head = commit(cwd, ['docs/b.md'], 'docs and delete')
+    const result = run(cwd, { CONTEXT: 'production', COMMIT_REF: head, CACHED_COMMIT_REF: main })
+    expect(result.exit, result.log).toBe(1)
+    expect(result.log).toContain('src/main.ts')
+  })
+
+  it('builds on a rename from src/ into docs/', () => {
+    const { cwd, main } = repo()
+    git(cwd, 'checkout', '--quiet', 'main')
+    git(cwd, 'mv', 'src/main.ts', 'docs/main.ts')
+    git(cwd, 'commit', '--quiet', '-m', 'rename')
+    const head = git(cwd, 'rev-parse', 'HEAD')
+    const result = run(cwd, { CONTEXT: 'production', COMMIT_REF: head, CACHED_COMMIT_REF: main })
+    expect(result.exit, result.log).toBe(1)
+    expect(result.log).toContain('src/main.ts')
   })
 })
 
