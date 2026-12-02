@@ -11,6 +11,7 @@ One file per task, from [_template.md](_template.md). Pick from *Open* a task wh
 ## Doing
 
 - [T-0042 Skip Netlify's preview and production builds when a change touches only documentation](T-0042-skip-netlify-builds-for-docs-only-changes.md) (small): D-0044: netlify.toml's [build] ignore runs scripts/netlify-ignore.mjs, which skips the build when every changed path is docs-only and builds on anything else or any doubt; proven by a git-range test in pnpm test and one real docs-only pull request that Netlify skips and that still merges itself.
+- [T-0043 Turn off Netlify's deploy previews, with the ignore script skipping every preview as a safety net](T-0043-turn-off-netlify-deploy-previews.md) (small): D-0045: Sander sets Deploy Previews to 'Don't deploy pull requests' in Netlify, and scripts/netlify-ignore.mjs skips every deploy-preview build whatever changed, while production keeps D-0044's docs-only skip; proven by the script's test, a dry run, the delivery pull request's checks, and the next pull request showing no Netlify preview.
 
 ## Done
 

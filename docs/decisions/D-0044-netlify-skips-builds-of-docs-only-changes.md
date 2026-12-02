@@ -2,12 +2,12 @@
 id: D-0044
 title: "Netlify skips the deploy preview and the production build of a change that touches only documentation"
 description: "Overrules G-0018's deploy preview for every pull request, for docs-only changes: netlify.toml's [build] ignore runs node scripts/netlify-ignore.mjs, which skips the Netlify build (preview and production) when at least one path changed and every changed path is under docs/ or is a Markdown file at the root; previews compare against the merge base with main, production against Netlify's last built commit; anything else, any doubt and any error builds."
-status: Accepted
+status: Replaced
 date: 2026-11-25
 decided_by: engineer
 overrules: [G-0018]
 replaces: []
-replaced_by: []
+replaced_by: [D-0045]
 resolves: []
 tags: [hosting, process]
 ---

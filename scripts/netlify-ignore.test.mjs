@@ -1,6 +1,6 @@
 // @vitest-environment node
-// T-0042 (D-0044): runs scripts/netlify-ignore.mjs in throwaway git repositories, the way
-// Netlify runs it, and checks its exit code (0 skips the build, 1 builds).
+// T-0042, T-0043 (D-0045): runs scripts/netlify-ignore.mjs in throwaway git repositories, the
+// way Netlify runs it, and checks its exit code (0 skips the build, 1 builds).
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -76,113 +76,57 @@ describe('the docs-only path rule', () => {
   })
 })
 
-describe('netlify-ignore, deploy preview', () => {
-  it('skips when only docs/tasks and docs/decisions changed, with equal refs', () => {
-    const result = preview(['docs/tasks/T-0002.md', 'docs/decisions/D-0001.md'])
+describe('netlify-ignore, deploy preview (D-0045: every preview skips)', () => {
+  const D0045 = /netlify-ignore: skip \(D-0045[^)]*\)/
+
+  function expectSkip(result) {
     expect(result.exit, result.log).toBe(0)
-    expect(result.log).toMatch(/skip/)
+    expect(result.log).toMatch(D0045)
+    expect(result.log).toMatch(/CONTEXT=deploy-preview/)
+  }
+
+  it('skips when only docs/ changed since main', () => {
+    expectSkip(preview(['docs/tasks/T-0002.md', 'docs/decisions/D-0001.md']))
   })
 
-  it('skips when only root Markdown and docs files changed', () => {
-    const result = preview(['README.md', 'AGENTS.md', 'CLAUDE.md', 'docs/lessons.md', 'docs/deploy/netlify.md'])
-    expect(result.exit, result.log).toBe(0)
+  it('skips when src/ changed', () => {
+    expectSkip(preview(['src/x.ts']))
   })
 
-  it('builds on an empty range', () => {
-    const { cwd, main } = repo()
-    const result = run(cwd, { CONTEXT: 'deploy-preview', COMMIT_REF: main, CACHED_COMMIT_REF: main })
-    expect(result.exit, result.log).toBe(1)
-    expect(result.log).toMatch(/empty range/)
+  it('skips when docs/ and src/ both changed', () => {
+    expectSkip(preview(['docs/b.md', 'src/x.ts']))
   })
 
-  it('builds when src/ changed', () => {
-    expect(preview(['src/x.ts']).exit).toBe(1)
-  })
-
-  it('builds when docs/ and src/ both changed', () => {
-    expect(preview(['docs/b.md', 'src/x.ts']).exit).toBe(1)
-  })
-
-  for (const path of [
-    'deploy/nas/README.md',
-    '.claude/agents/x.md',
-    'src/notes.md',
-    'public/x.md',
-    'e2e/x.md',
-    'backend/x.md',
-    'netlify.toml',
-    'scripts/netlify-ignore.mjs',
-    'vite.config.ts',
-    'package.json',
-    'pnpm-lock.yaml',
-    'LICENSE',
-  ]) {
-    it(`builds when ${path} changed`, () => {
-      expect(preview([path]).exit).toBe(1)
+  for (const path of ['netlify.toml', 'scripts/netlify-ignore.mjs', 'package.json', 'pnpm-lock.yaml']) {
+    it(`skips when ${path} changed`, () => {
+      expectSkip(preview([path]))
     })
   }
 
-  it('builds on a rename from docs/ to src/', () => {
+  it('skips on an empty range', () => {
+    const { cwd, main } = repo()
+    expectSkip(run(cwd, { CONTEXT: 'deploy-preview', COMMIT_REF: main, CACHED_COMMIT_REF: main }))
+  })
+
+  it('skips when COMMIT_REF is unset', () => {
+    const { cwd, main } = repo()
+    commit(cwd, ['src/x.ts'])
+    const result = run(cwd, { CONTEXT: 'deploy-preview', CACHED_COMMIT_REF: main })
+    expectSkip(result)
+    expect(result.log).toMatch(/COMMIT_REF=\(unset\)/)
+  })
+
+  it('skips in a directory that is not a git repository', () => {
+    const cwd = join(root, `plain${++count}`)
+    mkdirSync(cwd)
+    const sha = '0123456789abcdef0123456789abcdef01234567'
+    expectSkip(run(cwd, { CONTEXT: 'deploy-preview', COMMIT_REF: sha, CACHED_COMMIT_REF: sha }))
+  })
+
+  it('skips before any git command: git is not on PATH', () => {
     const { cwd } = repo()
-    git(cwd, 'mv', 'docs/a.md', 'src/a.md')
-    git(cwd, 'commit', '--quiet', '-m', 'rename')
-    const head = git(cwd, 'rev-parse', 'HEAD')
-    const result = run(cwd, { CONTEXT: 'deploy-preview', COMMIT_REF: head, CACHED_COMMIT_REF: head })
-    expect(result.exit, result.log).toBe(1)
-    expect(result.log).toContain('src/a.md')
-  })
-
-  it('builds on a deleted src/ file', () => {
-    const { cwd } = repo()
-    unlinkSync(join(cwd, 'src/main.ts'))
-    const head = commit(cwd, [], 'delete')
-    const result = run(cwd, { CONTEXT: 'deploy-preview', COMMIT_REF: head, CACHED_COMMIT_REF: head })
-    expect(result.exit, result.log).toBe(1)
-  })
-
-  it('ignores CACHED_COMMIT_REF: a code commit then a docs-only commit builds', () => {
-    const { cwd } = repo()
-    const code = commit(cwd, ['src/x.ts'])
-    const head = commit(cwd, ['docs/b.md'])
-    const result = run(cwd, { CONTEXT: 'deploy-preview', COMMIT_REF: head, CACHED_COMMIT_REF: code })
-    expect(result.exit, result.log).toBe(1)
-  })
-
-  function cloneWithoutOriginMain(paths) {
-    const { cwd: source } = repo()
-    git(source, 'checkout', '--quiet', 'main')
-    const remote = join(root, `remote${++count}.git`)
-    git(root, 'clone', '--quiet', '--bare', source, remote)
-    const cwd = join(root, `clone${++count}`)
-    git(root, 'clone', '--quiet', '--single-branch', '--branch', 'main', remote, cwd)
-    git(cwd, 'checkout', '--quiet', '-b', 'pr')
-    const head = commit(cwd, paths)
-    git(cwd, 'update-ref', '-d', 'refs/remotes/origin/main')
-    git(cwd, 'branch', '--quiet', '-D', 'main')
-    return { cwd, head }
-  }
-
-  it('fetches a missing origin/main and skips a docs-only change against the merge base', () => {
-    const { cwd, head } = cloneWithoutOriginMain(['docs/b.md'])
-    const result = run(cwd, { CONTEXT: 'deploy-preview', COMMIT_REF: head, CACHED_COMMIT_REF: head })
-    expect(result.exit, result.log).toBe(0)
-    expect(result.log).toMatch(/fetching/)
-  })
-
-  it('fetches a missing origin/main and builds a code change against the merge base', () => {
-    const { cwd, head } = cloneWithoutOriginMain(['src/x.ts'])
-    const result = run(cwd, { CONTEXT: 'deploy-preview', COMMIT_REF: head, CACHED_COMMIT_REF: head })
-    expect(result.exit, result.log).toBe(1)
-  })
-
-  it('builds when origin/main is missing and cannot be fetched', () => {
-    const { cwd } = repo()
-    const head = commit(cwd, ['docs/b.md'])
-    git(cwd, 'update-ref', '-d', 'refs/remotes/origin/main')
-    git(cwd, 'branch', '--quiet', '-D', 'main')
-    const result = run(cwd, { CONTEXT: 'deploy-preview', COMMIT_REF: head, CACHED_COMMIT_REF: head })
-    expect(result.exit, result.log).toBe(1)
-    expect(result.log).toMatch(/no merge base/)
+    const head = commit(cwd, ['src/x.ts'])
+    expectSkip(run(cwd, { CONTEXT: 'deploy-preview', COMMIT_REF: head, PATH: '', Path: '' }))
   })
 })
 
@@ -228,6 +172,56 @@ describe('netlify-ignore, production', () => {
     const result = run(cwd, { CONTEXT: 'production', COMMIT_REF: head, CACHED_COMMIT_REF: other })
     expect(result.exit, result.log).toBe(1)
   })
+
+  it('skips when only root Markdown and docs files changed', () => {
+    const { cwd, main, head } = production(['README.md', 'AGENTS.md', 'CLAUDE.md', 'docs/lessons.md', 'docs/deploy/netlify.md'])
+    const result = run(cwd, { CONTEXT: 'production', COMMIT_REF: head, CACHED_COMMIT_REF: main })
+    expect(result.exit, result.log).toBe(0)
+    expect(result.log).toMatch(/skip \(docs-only change\)/)
+  })
+
+  for (const path of [
+    'deploy/nas/README.md',
+    '.claude/agents/x.md',
+    'src/notes.md',
+    'public/x.md',
+    'e2e/x.md',
+    'backend/x.md',
+    'netlify.toml',
+    'scripts/netlify-ignore.mjs',
+    'vite.config.ts',
+    'package.json',
+    'pnpm-lock.yaml',
+    'LICENSE',
+  ]) {
+    it(`builds when ${path} changed`, () => {
+      const { cwd, main, head } = production([path])
+      const result = run(cwd, { CONTEXT: 'production', COMMIT_REF: head, CACHED_COMMIT_REF: main })
+      expect(result.exit, result.log).toBe(1)
+      expect(result.log).toMatch(/build \(a changed path is not docs-only\)/)
+    })
+  }
+
+  it('builds when a docs file changed and a src/ file was deleted', () => {
+    const { cwd, main } = repo()
+    git(cwd, 'checkout', '--quiet', 'main')
+    unlinkSync(join(cwd, 'src/main.ts'))
+    const head = commit(cwd, ['docs/b.md'], 'docs and delete')
+    const result = run(cwd, { CONTEXT: 'production', COMMIT_REF: head, CACHED_COMMIT_REF: main })
+    expect(result.exit, result.log).toBe(1)
+    expect(result.log).toContain('src/main.ts')
+  })
+
+  it('builds on a rename from src/ into docs/', () => {
+    const { cwd, main } = repo()
+    git(cwd, 'checkout', '--quiet', 'main')
+    git(cwd, 'mv', 'src/main.ts', 'docs/main.ts')
+    git(cwd, 'commit', '--quiet', '-m', 'rename')
+    const head = git(cwd, 'rev-parse', 'HEAD')
+    const result = run(cwd, { CONTEXT: 'production', COMMIT_REF: head, CACHED_COMMIT_REF: main })
+    expect(result.exit, result.log).toBe(1)
+    expect(result.log).toContain('src/main.ts')
+  })
 })
 
 describe('netlify-ignore, other contexts', () => {
@@ -239,11 +233,21 @@ describe('netlify-ignore, other contexts', () => {
     })
   }
 
-  it('builds when COMMIT_REF is unset', () => {
+  it('builds a docs-only change when CONTEXT is Deploy-Preview (wrong case)', () => {
     const { cwd, main } = repo()
-    commit(cwd, ['docs/b.md'])
-    const result = run(cwd, { CONTEXT: 'deploy-preview', CACHED_COMMIT_REF: main })
+    const head = commit(cwd, ['docs/b.md'])
+    const result = run(cwd, { CONTEXT: 'Deploy-Preview', COMMIT_REF: head, CACHED_COMMIT_REF: main })
     expect(result.exit, result.log).toBe(1)
-    expect(result.log).toMatch(/COMMIT_REF is unset/)
+    expect(result.log).toMatch(/build \(context Deploy-Preview always builds\)/)
   })
+
+  for (const context of ['production', 'branch-deploy']) {
+    it(`builds when COMMIT_REF is unset (${context})`, () => {
+      const { cwd, main } = repo()
+      commit(cwd, ['docs/b.md'])
+      const result = run(cwd, { CONTEXT: context, CACHED_COMMIT_REF: main })
+      expect(result.exit, result.log).toBe(1)
+      expect(result.log).toMatch(/build \(COMMIT_REF is unset\)/)
+    })
+  }
 })
