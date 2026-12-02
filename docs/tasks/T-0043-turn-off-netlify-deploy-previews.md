@@ -141,7 +141,77 @@ Nothing visible.
 
 # Test
 
+2026-12-02, tester, on head `2103921`. **Verdict: sent back** (a coverage regression in
+`scripts/netlify-ignore.test.mjs`; the script itself behaves correctly in every case tried).
+
+**CI (read, not repeated).** `gh run view 46839331331 --json attempt,conclusion,headSha,jobs`
+→ `attempt 1`, `success`, head `21039211…`; jobs `pocketbase-auth` success, `checks / checks`
+success, the e2e shard jobs skipped (the workflow's own matrix skip). `gh run list --branch
+t-netlify-no-previews` → that run (attempt 1) and run 46839265554 on `69d596b`, `cancelled`
+(superseded by the newer push), so no retry. `gh pr checks 77`:
+`netlify/diy-projects-sanderg/deploy-preview  pass  0  …  Deploy Preview canceled.`, and
+"Header rules", "Pages changed", "Redirect rules" `skipping` (*Done when* 5: the setting is
+still on and the script cancelled the preview).
+
+**Done when 1.** After `pnpm install --frozen-lockfile` (`Done in 670ms`):
+`pnpm exec vitest run scripts/netlify-ignore` → `Test Files  1 passed (1)`,
+`Tests  23 passed (23)`. Repeated three times with `--sequence.concurrent --maxWorkers=4`:
+`23 passed (23)` each time. The diff of the test file against main touches only the
+deploy-preview block, the old preview `COMMIT_REF is unset` case (moved to production and
+branch-deploy) and the new wrong-case test; production and branch-deploy assertions are
+unchanged.
+
+**Done when 2.** Exactly as written, on HEAD `2103921` (a docs-only commit): deploy-preview →
+`netlify-ignore: skip (D-0045: deploy previews are off)`, `0`; production with HEAD~1 →
+`2 changed path(s)` (the task file and the index), `skip (docs-only change)`, `0`. On the code
+commit `69d596b` (checked out detached, then back): deploy-preview → `skip (D-0045: deploy
+previews are off)`, `0`; production → `range 4b45731…..69d596b…`, `3 changed path(s)`
+(`netlify.toml`, `scripts/netlify-ignore.mjs`, `scripts/netlify-ignore.test.mjs`),
+`build (a changed path is not docs-only)`, `1`.
+
+**Done when 3.** `grep -rn "D-0044" netlify.toml scripts/` → nothing, exit 1.
+
+**Done when 4.** `pnpm exec harness check` → `✓ tasks: 43 tasks, index in step`,
+`✓ decisions: 52 records, index complete, 3 overrules valid`, `✓ engineers: 2 listed`,
+`✓ generated files: current`, exit 0.
+
+**Tried by hand** (a throwaway repository, `node scripts/netlify-ignore.mjs`):
+- Context case and spelling: `DEPLOY-PREVIEW`, `Deploy-Preview`, ` deploy-preview`,
+  `deploy-preview `, `deploy_preview`, `deploy-previews`, empty → each
+  `build (context … always builds)`, exit 1. Only the exact `deploy-preview` skips.
+- `deploy-preview` in a non-repository directory with `PATH` and `Path` empty → skip, 0;
+  production there → `build (COMMIT_REF is not a known commit)`, 1.
+- branch-deploy, docs-only → build, 1.
+- Production ancestor guard: docs-only after cached → skip, 0; cached a descendant of
+  COMMIT_REF → `build (CACHED_COMMIT_REF is not an ancestor of COMMIT_REF)`, 1; cached on a
+  sibling branch → same, 1; refs given as `main` and a 7-character sha → resolve, skip, 0.
+- Production paths: `.claude/agents/x.md`, `deploy/nas/README.md`, `public/x.md`,
+  `src/notes.md`, `docsx/a.md`, `LICENSE` → build; `README.md` → skip; deleting
+  `src/main.ts` → build; renaming `src/main.ts` to `docs/main.ts` → build (both sides listed).
+
+**Failed: the coverage gap the developer flagged is real.** Main's test ran
+`.claude/agents/x.md`, `deploy/nas/README.md`, `public/x.md` (and `e2e/x.md`, `backend/x.md`,
+`vite.config.ts`, `LICENSE`) through the script; the branch dropped them with the preview
+block, and neither the production tests (only `docs/tasks/T-0002.md` and `src/x.ts`) nor the
+`isDocsOnlyPath` unit test (`docs/…`, `README.md`, `src/notes.md`, `docsx/a.md`, `LICENSE`)
+names them. To see it, add
+`/^(\.claude|deploy|public)\/.*\.md$/.test(path) ||` to `isDocsOnlyPath` (a rule that would
+skip production builds for those paths): on this branch
+`pnpm exec vitest run scripts/netlify-ignore` → `Tests  23 passed (23)`; the same change
+against main's script and test → `3 failed | 30 passed (33)` (`builds when
+deploy/nas/README.md changed`, `… .claude/agents/x.md …`, `… public/x.md …`). Production is
+the only context where the docs-only rule still decides anything, so those cases belong
+there. To fix: run main's old path list (each must build) and the root-Markdown skip case
+(`README.md`, `AGENTS.md`, `CLAUDE.md`, `docs/lessons.md`) through the production context,
+without changing the existing production assertions.
+
+Not a regression, for the developer's information: with `--diff-filter=d` or without
+`--no-renames` in the script's `git diff`, both main's and this branch's tests still pass (no
+test covers a docs change together with a deleted `src/` file, or a rename from `src/` into
+`docs/`). Worth a production case each while the test is open.
+
 # Log
 
 - 2026-12-02 architect: raised on Sander's decision (Engineer) to turn Netlify's deploy previews off for diy-projects only (the reading list keeps them); recorded D-0045 (replaces D-0044, overrules G-0018's preview part entirely, keeps production's docs-only skip); checked that the ruleset requires only `checks / checks` and auto-merge reads no Netlify status; updated `docs/deploy/netlify.md` (step 2 and how a change is checked without a preview); noted the harness-generated texts that assume a preview address. Size small (tooling, nothing visible), to the developer for (b). Remaining: Sander, in Netlify → project `diy-projects-sanderg` → *Site configuration* → *Build & deploy* → *Continuous deployment* → *Deploy Previews* → *Configure* → select "Don't deploy pull requests" → *Save*; then confirm that the next pull request changing code shows no Netlify line in `gh pr checks` and still merges itself.
 - 2026-12-02 developer: (b) built in PR #77. `scripts/netlify-ignore.mjs` returns `skip (D-0045: deploy previews are off)` for `CONTEXT=deploy-preview` right after its three log lines, before any git command; the preview merge-base/fetch/unshallow code is gone (nothing else used it); production and other contexts unchanged. `netlify.toml`'s comment names D-0045. Test: deploy-preview cases rewritten per *Done when* 1 (docs, src, both, the four config files, empty range, COMMIT_REF unset, not a git repository, git not on PATH), plus a wrong-case `Deploy-Preview` build case and COMMIT_REF-unset build cases for production and branch-deploy; production and branch-deploy assertions unchanged. With the old script the 11 new skip tests fail. Check: `pnpm exec vitest run scripts/netlify-ignore` → `Test Files  1 passed (1)`, `Tests  23 passed (23)`. Dry run on code commit 69d596b: deploy-preview → `netlify-ignore: skip (D-0045: deploy previews are off)`, `0`; production with CACHED=HEAD~1 → `range 4b45731…..69d596b…`, `3 changed path(s)` (netlify.toml, scripts/netlify-ignore.mjs, scripts/netlify-ignore.test.mjs), `netlify-ignore: build (a changed path is not docs-only)`, `1`. `grep -rn "D-0044" netlify.toml scripts/` → nothing (exit 1). `pnpm run typecheck` clean. Done when 5: the setting is still on; `gh pr checks 77` shows `netlify/diy-projects-sanderg/deploy-preview  pass  Deploy Preview canceled.` (the ignore script cancelled it). Remaining: Sander sets Deploy Previews to "Don't deploy pull requests" (click path above) and confirms the next code PR shows no Netlify line in `gh pr checks` and still merges itself.
+- 2026-12-02 tester: sent back: CI run 46839331331 green on attempt 1, Done when 1 to 4 pass and the script behaves correctly in every case tried, but the test no longer covers `.claude/agents/x.md`, `deploy/nas/README.md`, `public/x.md` (and main's other build paths and the root-Markdown skip) through the script: production must cover them (details in *Test*). PR #77 stays a draft. Remaining: Sander sets Deploy Previews to "Don't deploy pull requests" (click path in the architect's line) and confirms the next code PR shows no Netlify line in `gh pr checks` and still merges itself.
