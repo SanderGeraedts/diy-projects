@@ -7,6 +7,7 @@ One file per task, from [_template.md](_template.md). Pick from *Open* a task wh
 ## Open
 
 - [T-0034 Manage this project's NAS app through the runner, as G-0026 and G-0027 say](T-0034-manage-the-nas-through-the-runner.md) (small): G-0026, G-0027: this project's NAS notes use harness nas --remote as the normal route, name no replaced decision, and keep the laptop's own TrueNAS key only as the fallback D-0036 allows.
+- [T-0044 Make PocketBase on the NAS reachable again by itself after a reboot or a tailscale restart](T-0044-pocketbase-recovers-after-a-tailscale-restart.md) (small): D-0046: after the 2026-12-19 reboot left PocketBase in a stale Tailscale namespace (502 on every request until a redeploy), the NAS app gets a tailscale healthcheck, a pocketbase depends_on service_healthy with restart, and a pocketbase healthcheck that probes through the shared namespace and stops PocketBase when it is stale; proven on the NAS by restarting the tailscale container.
 
 ## Doing
 
