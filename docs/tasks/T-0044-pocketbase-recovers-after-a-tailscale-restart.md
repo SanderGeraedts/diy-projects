@@ -8,7 +8,7 @@ depends_on: []
 decisions: [D-0046, D-0023, G-0018, G-0019, G-0023, G-0026, G-0027, D-0036, G-0009, G-0006, G-0031]
 raised_on: 2026-12-19
 done_on: ""
-result: []
+result: ["https://github.com/SanderGeraedts/diy-projects/pull/79"]
 ---
 
 # Goal
