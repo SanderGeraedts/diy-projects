@@ -6,7 +6,7 @@ each setting: [`docs/deploy/pocketbase-on-the-nas.md`](../../docs/deploy/pocketb
 
 | File | What it is |
 | --- | --- |
-| `compose.yml` | Three containers: `tailscale`, `pocketbase` (inside Tailscale's network), `watchtower` (updates only `pocketbase`). |
+| `compose.yml` | Three containers: `tailscale`, `pocketbase` (inside Tailscale's network), `watchtower` (updates only `pocketbase`). Both `tailscale` and `pocketbase` have a health check; pocketbase's stops PocketBase when it has lost Tailscale's network, so it rejoins by itself after a reboot or a Tailscale restart (D-0046). |
 | `serve.json` | Funnel's path allowlist on 443; the full PocketBase on 8443, tailnet only. |
 | `.env.example` | The secrets the NAS needs, as placeholders. The real `.env` lives only on the NAS. |
 | [`backend/`](../../backend/) | Not here: the image's source (`Dockerfile`, `pb_migrations/`, `pb_hooks/`, `smoke-test.sh`), built and published by `.github/workflows/backend.yml` (T-0013, T-0035). The NAS pulls the image by tag. |
@@ -74,6 +74,9 @@ GHCR package is private.
      so the line reads `- --origins=https://<your-domain>`. (With plain `docker compose`
      instead of TrueNAS, set `APP_ORIGIN` in the environment or in `.env` and pass it with
      `--env-file`; see `.env.example`.)
+
+   Keep everything else as it is, the health checks too: pocketbase waits until
+   tailscale is healthy, so it starts up to a minute after tailscale (D-0046).
 
    Save; the three containers start.
 3. Wait up to ten minutes: a new Funnel name can take that long to answer.
@@ -156,6 +159,10 @@ this is set the production app simply works offline.
 - **The YAML on the NAS is a copy.** Changes to `compose.yml` in the repo reach the NAS only
   when you paste it again (**Apps → diy-projects → Edit**); when you do, fill in `DIY_DIR`'s
   path and `APP_ORIGIN` again as in step 4. Watchtower only updates the pocketbase image.
+- **After a reboot or a Tailscale restart** PocketBase comes back by itself within about a
+  minute: its health check notices it lost Tailscale's network and stops it, and Docker
+  starts it again (D-0046). A redeploy is no longer needed for that; if it still is, see
+  section 8 of the background doc.
 - **Updated by hand, rarely:** Tailscale, Watchtower and `serve.json`; they keep the NAS
   reachable. Changing `serve.json` means copying it to the dataset again and restarting the
   app. Add a path to the Funnel allowlist only when a task names it, and never the admin

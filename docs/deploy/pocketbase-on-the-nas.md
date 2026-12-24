@@ -49,8 +49,28 @@ functions do). In this app the browser talks to PocketBase directly (D-0005), so
 check it in CI. The origin is configuration: `APP_ORIGIN` in `deploy/nas/compose.yml` (see
 its README, step 4); CI uses a test origin.
 
-Health check on the pocketbase container:
-`wget -q --spider http://127.0.0.1:8090/api/health`, every 30 s, 15 s start period.
+Health checks (D-0046, see 8 for why). Both images are Alpine, so they use busybox
+`wget`; neither has `curl`.
+
+- **tailscale:** `TS_ENABLE_HEALTH_CHECK: "true"` and `TS_LOCAL_ADDR_PORT: 127.0.0.1:9002`
+  make containerboot serve `/healthz` on loopback (200 once the node has a tailnet address,
+  503 before). The check fetches it: every 15 s, 5 s timeout, 4 retries, 60 s start period.
+  The port is never published and isn't in `serve.json`.
+- **pocketbase:** `depends_on: tailscale: {condition: service_healthy, restart: true}`, so
+  Compose starts it only once Tailscale is healthy and restarts it whenever Compose restarts
+  Tailscale (`app.update`, `app.redeploy`, an app start).
+- **pocketbase's check** (every 20 s, 10 s timeout, 3 retries, 60 s start period) first asks
+  for `http://127.0.0.1:9002/healthz`, Tailscale's port seen *through the shared
+  namespace*. Any HTTP answer counts, a 503 too, so a logged-out Tailscale doesn't cause a
+  restart loop. When nothing answers three checks in a row (a miss counter in
+  `/tmp/ts-miss`), it sends SIGTERM to PID 1: PocketBase shuts down cleanly, the container
+  exits and `restart: unless-stopped` starts it again in Tailscale's current namespace.
+  Then it checks `http://127.0.0.1:8090/api/health`; that one failing only marks the
+  container unhealthy and never stops anything, so start-up migrations are safe. The
+  command contains no `$`, because Compose would fill it in.
+- From a Tailscale restart to PocketBase reachable again: the first miss comes within 20 s,
+  the stop at the third, so about 40 to 60 s plus PocketBase's start, well inside T-0044's
+  three minutes.
 
 ## 2. Funnel and the path allowlist (`serve.json`)
 
@@ -271,3 +291,23 @@ recovered by hand. What carries over:
 - **Node 26 ships its own `localStorage`**, which hid happy-dom's in the sister app's tests and
   made them fail locally while CI (an older Node) passed. This repo runs Node 26 locally and
   24 in CI: if storage tests behave differently between the two, look there first.
+
+## 8. What the 19 December 2026 reboot taught
+
+After the NAS rebooted on 19 December, both containers of the app were `running`, yet every
+request on 443 and 8443 got an instant 502 until an `app.redeploy` (T-0044).
+
+- **The cause:** `pocketbase` runs with `network_mode: service:tailscale`, and joins the
+  tailscale *container's* network namespace once, when it starts. When Docker restarts the
+  tailscale container by itself (its restart policy, or the daemon after a boot), that
+  container gets a new namespace and pocketbase stays in the old, empty one. PocketBase
+  still answers on `127.0.0.1:8090` there, so its old health check stayed *healthy* and
+  nothing restarted it. T-0044 reproduces this on the NAS.
+- **The fix (D-0046):** the health checks in 1. Only a probe that crosses to Tailscale can
+  see the stale namespace, and only an exit puts the container back through Docker's
+  restart policy; Docker outside Swarm never restarts an *unhealthy* container. The
+  `depends_on ... restart: true` covers the starts and updates Compose drives. No sidecar
+  with the Docker socket.
+- **If it comes back:** the app's container states show pocketbase restarting every minute
+  or so while tailscale is up but its health port doesn't answer. D-0046's fallback is an
+  autoheal sidecar, as a new decision.
